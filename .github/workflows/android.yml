@@ -8,11 +8,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
       - name: Зібрати і підписати APK
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
           bt="$ANDROID_HOME/build-tools/35.0.0"
           platform="$ANDROID_HOME/platforms/android-35/android.jar"
           mkdir -p build/classes build/dex
