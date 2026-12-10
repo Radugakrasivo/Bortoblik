@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "948506713455",
+    "project_id": "bortoblik",
+    "storage_bucket": "bortoblik.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:948506713455:android:7dd24e5245cd26cbef1c9a",
+        "android_client_info": {
+          "package_name": "ua.bortoblik.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCRpSS0U0qHliVrQSw_zqKyal5JowAWF3w"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
