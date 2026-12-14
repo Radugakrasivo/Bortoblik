@@ -1,6 +1,8 @@
 package ua.bortoblik.app;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -18,6 +20,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 public class MainActivity extends Activity {
+    private static final int EXPORT_CSV = 2001;
     private static final String PROJECT_ID = "bortoblik";
     private static final String API_KEY = "AIzaSyCRpSS0U0qHliVrQSw_zqKyal5JowAWF3w";
     private android.content.SharedPreferences auth, local;
@@ -26,6 +29,7 @@ public class MainActivity extends Activity {
     private EditText code;
     private JSONObject records = new JSONObject();
     private String token, uid, email;
+    private String pendingCsv;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -35,6 +39,20 @@ public class MainActivity extends Activity {
         try { readRecords(local.getString("records_json", local.getString("entries_json", "{}"))); }
         catch (Exception ignored) { records = new JSONObject(); }
         if (token.isEmpty() || uid.isEmpty()) loginScreen(); else inventoryScreen();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != EXPORT_CSV || resultCode != RESULT_OK || data == null || pendingCsv == null) return;
+        Uri uri = data.getData();
+        if (uri == null) return;
+        try (OutputStream stream = getContentResolver().openOutputStream(uri);
+             Writer writer = new OutputStreamWriter(stream, StandardCharsets.UTF_8)) {
+            writer.write(pendingCsv);
+            Toast.makeText(this, "Звіт збережено", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Не вдалося зберегти звіт", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void base() {
@@ -76,12 +94,13 @@ public class MainActivity extends Activity {
 
     private void inventoryScreen() {
         base(); title("Бортоблік"); label("Обліковий запис: " + email, 15);
-        label("Пошук за останніми чотирма цифрами", 17);
-        code = new EditText(this); code.setHint("Наприклад: 7890"); code.setSingleLine(true);
-        code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        label("Пошук за останніми чотирма символами", 17);
+        code = new EditText(this); code.setHint("Наприклад: 78A0 або ABCD"); code.setSingleLine(true);
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)}); layout.addView(code);
         Button find = button("Знайти борт"); find.setOnClickListener(v -> find());
         Button add = button("Додати новий борт"); add.setOnClickListener(v -> editor(null));
+        Button export = button("Вивантажити базу для Excel"); export.setOnClickListener(v -> exportCsv());
         Button refresh = button("Оновити з хмари"); refresh.setOnClickListener(v -> loadRemote());
         Button exit = button("Вийти з облікового запису"); exit.setOnClickListener(v -> {
             auth.edit().clear().apply(); token = uid = email = ""; loginScreen();
@@ -92,8 +111,9 @@ public class MainActivity extends Activity {
     }
 
     private void find() {
-        String search = code.getText().toString().trim();
-        if (!search.matches("[0-9]{4}")) { code.setError("Введіть чотири цифри"); return; }
+        String search = canonical(code.getText().toString());
+        if (!search.matches("[A-Z0-9]{4}")) { code.setError("Введіть чотири латинські літери або цифри"); return; }
+        code.setText(search);
         results.removeAllViews(); JSONArray ids = withCode(search);
         if (ids.length() == 0) { addResultText("Борт із кодом " + search + " не знайдено"); return; }
         if (ids.length() == 1) { editor(ids.optString(0)); return; }
@@ -112,7 +132,7 @@ public class MainActivity extends Activity {
         JSONObject old = records.optJSONObject(id); if (old == null) old = new JSONObject();
         base(); title(fresh ? "Новий борт" : "Картка борта");
         label("Повний серійний номер", 17);
-        EditText serial = new EditText(this); serial.setHint("Повний номер, що закінчується чотирма цифрами");
+        EditText serial = new EditText(this); serial.setHint("Повний номер; останні 4 символи — код пошуку");
         serial.setSingleLine(true); serial.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         serial.setText(old.optString("serial", "")); layout.addView(serial);
         EditText place = new EditText(this); place.setHint("Місце зберігання"); place.setSingleLine(true);
@@ -135,8 +155,8 @@ public class MainActivity extends Activity {
 
     private void saveCard(String id, boolean fresh, EditText serialField, EditText placeField, EditText noteField, EditText historyField, TextView status) {
         String serial = canonical(serialField.getText().toString());
-        if (!serial.matches(".*[0-9]{4}$")) {
-            serialField.setError("Повний серійний номер має закінчуватися чотирма цифрами"); return;
+        if (!serial.matches(".*[A-Z0-9]{4}$")) {
+            serialField.setError("Номер має закінчуватися чотирма латинськими літерами або цифрами"); return;
         }
         if (serialInUse(serial, id)) { serialField.setError("Такий серійний номер уже є у базі"); return; }
         try {
@@ -180,6 +200,33 @@ public class MainActivity extends Activity {
         return out.toString();
     }
     private String now() { return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.forLanguageTag("uk-UA")).format(new Date()); }
+
+    private void exportCsv() {
+        StringBuilder csv = new StringBuilder("\uFEFF");
+        csv.append("Код;Повний серійний номер;Місце;Примітки;Історія\n");
+        Iterator<String> it = records.keys();
+        while (it.hasNext()) {
+            JSONObject r = records.optJSONObject(it.next());
+            if (r == null) continue;
+            String history = historyText(r.optJSONArray("history")).replace("\r", "").replace("\n", " | ");
+            csv.append(csvCell(r.optString("shortCode"))).append(';')
+                    .append(csvCell(r.optString("serial"))).append(';')
+                    .append(csvCell(r.optString("place"))).append(';')
+                    .append(csvCell(r.optString("notes"))).append(';')
+                    .append(csvCell(history)).append('\n');
+        }
+        pendingCsv = csv.toString();
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/csv");
+        intent.putExtra(Intent.EXTRA_TITLE, "Bortoblik-report.csv");
+        startActivityForResult(intent, EXPORT_CSV);
+    }
+
+    private String csvCell(String value) {
+        if (value == null) value = "";
+        return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
 
     private JSONObject payload() throws Exception { return new JSONObject().put("schema", 2).put("records", records); }
     private void readRecords(String source) throws Exception {
